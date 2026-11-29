@@ -49,6 +49,8 @@ export interface AQIApiResponse {
   stationName: string;
   /** ISO-8601 UTC timestamp of the most recent reading. */
   timestamp: string;
+  /** True when ground-station data is older than STALE_READING_HOURS. */
+  isStale?: boolean;
 }
 
 /** Error response payload from the AQI API. */
@@ -63,4 +65,6 @@ export interface RawAQIData {
   stationName: string;
   /** ISO-8601 UTC timestamp of the most recent reading. */
   timestamp: string;
+  /** True when ground-station data is older than STALE_READING_HOURS. */
+  isStale?: boolean;
 }

@@ -1,8 +1,6 @@
 /**
- * OutdoorWindowBadge — displays the computed best outdoor activity window.
- *
- * Shows the IST time range and average PM2.5. When avgPm25 < 0 (forecast
- * unavailable), shows a "forecast unavailable" notice instead of a concentration.
+ * OutdoorWindowBadge — displays the computed best future outdoor activity window.
+ * Clearly labels tomorrow's window when no future 2-hour window remains today.
  */
 
 import type { ReactElement } from "react";
@@ -26,6 +24,10 @@ export function OutdoorWindowBadge({ outdoorWindow }: OutdoorWindowBadgeProps): 
     outdoorWindow.avgPm25 < 0
       ? "forecast unavailable"
       : `avg PM2.5: ${outdoorWindow.avgPm25} µg/m³`;
+  const heading =
+    outdoorWindow.dayLabel === "tomorrow"
+      ? "No window left today — best window tomorrow"
+      : "Best remaining outdoor window today";
 
   return (
     <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
@@ -33,12 +35,10 @@ export function OutdoorWindowBadge({ outdoorWindow }: OutdoorWindowBadgeProps): 
         🌿
       </span>
       <div>
-        <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">
-          Best outdoor window today
-        </p>
-        <p className="text-sm font-bold text-emerald-900">
+        <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wide">{heading}</p>
+        <p className="text-sm font-bold text-emerald-950">
           {rangeLabel}
-          <span className="font-normal text-emerald-700 ml-2">({pm25Label})</span>
+          <span className="font-normal text-emerald-800 ml-2">({pm25Label})</span>
         </p>
       </div>
     </div>

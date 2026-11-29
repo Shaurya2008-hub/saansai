@@ -17,8 +17,20 @@ const GAUGE_ARC_FRACTION = 0.75;
 const GAUGE_TRACK_LENGTH = GAUGE_CIRCUMFERENCE * GAUGE_ARC_FRACTION;
 const GAUGE_ROTATION_DEG = 135;
 
-/** Renders the background and colored value arcs inside the SVG gauge. */
-function GaugeArcs({ color, filledLength }: { color: string; filledLength: number }): ReactElement {
+/** High-contrast stroke overrides so light CPCB hues (yellow/lime) achieve ≥3:1 non-text contrast. */
+const ARC_CONTRAST_STROKES: Record<string, string> = {
+  "Moderately Polluted": "#ca8a04",
+  Satisfactory: "#65a30d",
+};
+
+/** Renders the background track and high-contrast value arc inside the SVG gauge. */
+function GaugeArcs({
+  strokeColor,
+  filledLength,
+}: {
+  strokeColor: string;
+  filledLength: number;
+}): ReactElement {
   const transform = `rotate(${GAUGE_ROTATION_DEG}, ${GAUGE_CX}, ${GAUGE_CY})`;
   return (
     <>
@@ -27,7 +39,7 @@ function GaugeArcs({ color, filledLength }: { color: string; filledLength: numbe
         cy={GAUGE_CY}
         r={GAUGE_RADIUS}
         fill="none"
-        stroke="#e5e7eb"
+        stroke="#d1d5db"
         strokeWidth={GAUGE_STROKE_WIDTH}
         strokeDasharray={`${GAUGE_TRACK_LENGTH} ${GAUGE_CIRCUMFERENCE - GAUGE_TRACK_LENGTH}`}
         strokeLinecap="round"
@@ -38,7 +50,7 @@ function GaugeArcs({ color, filledLength }: { color: string; filledLength: numbe
         cy={GAUGE_CY}
         r={GAUGE_RADIUS}
         fill="none"
-        stroke={color}
+        stroke={strokeColor}
         strokeWidth={GAUGE_STROKE_WIDTH}
         strokeDasharray={`${filledLength} ${GAUGE_CIRCUMFERENCE - filledLength}`}
         strokeLinecap="round"
@@ -69,7 +81,7 @@ function GaugeCenterText({ roundedAqi }: { roundedAqi: number }): ReactElement {
         textAnchor="middle"
         dominantBaseline="middle"
         fontSize="13"
-        fill="#6b7280"
+        fill="#4b5563"
         letterSpacing="2"
       >
         AQI
@@ -90,6 +102,7 @@ export function AQIGauge({ aqi, color, category }: AQIGaugeProps): ReactElement 
   const clampedAQI = Math.max(0, Math.min(MAX_AQI_VALUE, aqi));
   const roundedAqi = Math.round(clampedAQI);
   const filledLength = (clampedAQI / MAX_AQI_VALUE) * GAUGE_TRACK_LENGTH;
+  const strokeColor = ARC_CONTRAST_STROKES[category] ?? color;
 
   return (
     <div className="flex flex-col items-center gap-1 select-none">
@@ -99,7 +112,7 @@ export function AQIGauge({ aqi, color, category }: AQIGaugeProps): ReactElement 
         role="img"
         aria-label={`AQI gauge: ${roundedAqi}, ${category}`}
       >
-        <GaugeArcs color={color} filledLength={filledLength} />
+        <GaugeArcs strokeColor={strokeColor} filledLength={filledLength} />
         <GaugeCenterText roundedAqi={roundedAqi} />
       </svg>
       <p className="text-sm font-semibold text-gray-700">{category}</p>

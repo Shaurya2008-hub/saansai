@@ -1,7 +1,7 @@
 {
   "extends": ["next/core-web-vitals", "plugin:jsx-a11y/recommended"],
   "rules": {
-    "no-console": "error",
+    "no-console": ["error", { "allow": ["warn", "error"] }],
     "prefer-const": "error"
   }
 }

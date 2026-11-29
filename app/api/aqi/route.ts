@@ -2,6 +2,7 @@
  * GET /api/aqi?city=CITY_NAME
  *
  * Server route: resolves live NAQI data for an Indian city.
+ * Enforces per-IP rate limiting and strict city input validation.
  * Data source priority:
  *   1. OpenAQ v3 ground stations (by preset location IDs)
  *   2. OpenAQ v3 ground stations (coordinate-based search)
@@ -17,14 +18,16 @@ import type {
   RawAQIData,
   SubIndexMap,
 } from "../../../types/aqi";
-import { CITIES } from "../../../lib/constants";
+import { CITIES, CITY_NAME_PATTERN, MAX_CITY_NAME_LENGTH } from "../../../lib/constants";
 import { computeOverallAQI, computeSubIndex, getAQICategory } from "../../../lib/aqiMath";
 import { fetchOpenAQByCoordinates, fetchOpenAQByIds } from "../../../lib/openaq";
 import { fetchOpenMeteo, geocodeCity } from "../../../lib/openmeteo";
+import { AQI_RATE_LIMIT_MAX, checkRateLimit, getClientIp } from "../../../lib/rateLimit";
 
 const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
 const HTTP_UNPROCESSABLE = 422;
+const HTTP_TOO_MANY_REQUESTS = 429;
 const HTTP_BAD_GATEWAY = 502;
 
 /** Builds a SubIndexMap by running each raw reading through computeSubIndex. */
@@ -102,7 +105,17 @@ function buildAqiResponse(rawData: RawAQIData): NextResponse {
     source: rawData.source,
     stationName: rawData.stationName,
     timestamp: rawData.timestamp,
+    ...(rawData.isStale ? { isStale: true } : {}),
   });
+}
+
+/** Validates the city query parameter against length and character rules. */
+function parseCityParam(request: NextRequest): string | undefined {
+  const raw = new URL(request.url).searchParams.get("city")?.trim();
+  if (!raw || raw.length > MAX_CITY_NAME_LENGTH || !CITY_NAME_PATTERN.test(raw)) {
+    return undefined;
+  }
+  return raw;
 }
 
 /**
@@ -111,13 +124,21 @@ function buildAqiResponse(rawData: RawAQIData): NextResponse {
  * Returns live NAQI data for the given Indian city name.
  *
  * @param request - Incoming Next.js request
- * @returns JSON response with computed NAQI (200) or typed AQIApiError (400/404/422/502)
+ * @returns JSON response with computed NAQI (200) or typed AQIApiError (400/404/422/429/502)
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const cityName = new URL(request.url).searchParams.get("city")?.trim();
+  const limit = checkRateLimit("aqi", getClientIp(request), AQI_RATE_LIMIT_MAX);
+  if (!limit.allowed) {
+    return NextResponse.json<AQIApiError>(
+      { error: "Rate limit exceeded. Please wait before retrying." },
+      { status: HTTP_TOO_MANY_REQUESTS, headers: { "Retry-After": String(limit.retryAfterSec) } },
+    );
+  }
+
+  const cityName = parseCityParam(request);
   if (!cityName) {
     return NextResponse.json<AQIApiError>(
-      { error: "Query parameter 'city' is required." },
+      { error: "Valid 'city' query parameter (letters, spaces, max 60 chars) is required." },
       { status: HTTP_BAD_REQUEST },
     );
   }

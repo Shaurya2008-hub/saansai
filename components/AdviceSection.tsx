@@ -2,7 +2,7 @@
 
 /**
  * AdviceSection — renders the outdoor window badge and three pillar cards.
- * Shows loading, error, and success states for the advice fetch lifecycle.
+ * Uses aria-live="polite" so updated recommendations are announced cleanly.
  */
 
 import type { ReactElement } from "react";
@@ -78,7 +78,7 @@ function AdviceStatusBody({
  * @param outdoorWindow - Computed best outdoor window for the city
  * @param adviceState   - Current advice fetch state (idle/loading/success/error)
  * @param onRetry       - Retry callback shown on error
- * @returns Personalised advice section element
+ * @returns Personalised advice section element with aria-live="polite"
  */
 export function AdviceSection({
   outdoorWindow,
@@ -86,7 +86,7 @@ export function AdviceSection({
   onRetry,
 }: AdviceSectionProps): ReactElement {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4" aria-live="polite" aria-atomic="false">
       <h3 className="text-xs font-semibold text-gray-600 uppercase tracking-widest">
         Personalised Recommendations
       </h3>

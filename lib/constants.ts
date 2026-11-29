@@ -1,6 +1,6 @@
 /**
  * Shared application constants: city configurations, pollutant labels/units,
- * and API fetch parameters.
+ * freshness thresholds, caching, and API fetch parameters.
  */
 
 import type { Pollutant } from "../types/aqi";
@@ -39,8 +39,6 @@ export const CITIES: Record<string, CityConfig> = {
     lat: 28.6139,
     lon: 77.209,
     primaryStationName: "Sirifort, Delhi - CPCB",
-    // id=5586 Sirifort CPCB (3.7 h), id=17 R K Puram DPCC (4.0 h),
-    // id=50 Punjabi Bagh DPCC (4.0 h), id=235 Anand Vihar DPCC (4.2 h)
     openaqLocationIds: [5586, 17, 50, 235],
   },
   Mumbai: {
@@ -48,8 +46,6 @@ export const CITIES: Record<string, CityConfig> = {
     lat: 19.076,
     lon: 72.8777,
     primaryStationName: "Powai, Mumbai - MPCB",
-    // id=6956 Powai MPCB (4.0 h), id=6945 Kurla MPCB (4.2 h),
-    // id=6927 Colaba MPCB (4.5 h), id=6965 Borivali East MPCB (4.5 h)
     openaqLocationIds: [6956, 6945, 6927, 6965],
   },
   Kolkata: {
@@ -57,8 +53,6 @@ export const CITIES: Record<string, CityConfig> = {
     lat: 22.5726,
     lon: 88.3639,
     primaryStationName: "Rabindra Sarobar, Kolkata - WBPCB",
-    // id=5614 Padmapukur WBPCB (4.2 h), id=10633 Victoria WBPCB (4.2 h),
-    // id=10904 Rabindra Sarobar WBPCB (4.2 h), id=6950 Jadavpur WBPCB (4.5 h)
     openaqLocationIds: [5614, 10633, 10904, 6950],
   },
   Bengaluru: {
@@ -66,8 +60,6 @@ export const CITIES: Record<string, CityConfig> = {
     lat: 12.9716,
     lon: 77.5946,
     primaryStationName: "Silk Board, Bengaluru - KSPCB",
-    // id=6975 Silk Board KSPCB (4.0 h), id=5548 BTM Layout CPCB (4.2 h),
-    // id=5607 Peenya CPCB (4.2 h), id=6984 Hebbal KSPCB (4.2 h)
     openaqLocationIds: [6975, 5548, 5607, 6984],
   },
   Lucknow: {
@@ -75,8 +67,6 @@ export const CITIES: Record<string, CityConfig> = {
     lat: 26.8467,
     lon: 80.9462,
     primaryStationName: "Talkatora DC, Lucknow - CPCB",
-    // id=2456 Talkatora DIC CPCB (4.0 h), id=7140 Gomti Nagar UPPCB (4.2 h),
-    // id=5659 Lalbagh CPCB (4.2 h), id=229404 Kukrail UPPCB (4.0 h)
     openaqLocationIds: [2456, 7140, 5659, 229404],
   },
   Noida: {
@@ -84,8 +74,6 @@ export const CITIES: Record<string, CityConfig> = {
     lat: 28.5355,
     lon: 77.391,
     primaryStationName: "Sector 125, Noida - UPPCB",
-    // id=5598 Sector 125 UPPCB (4.0 h), id=5616 Sector 62 IMD (4.2 h),
-    // id=5665 Vasundhara Ghaziabad UPPCB (3.7 h), id=5613 ITO CPCB (4.2 h)
     openaqLocationIds: [5598, 5616, 5665, 5613],
   },
 };
@@ -100,14 +88,35 @@ export const QUICK_CITIES = [
   "Noida",
 ] as const;
 
+/** Canonical ordered list of all seven CPCB criteria pollutants. */
+export const ALL_POLLUTANTS: readonly Pollutant[] = [
+  "pm25",
+  "pm10",
+  "no2",
+  "o3",
+  "so2",
+  "co",
+  "nh3",
+] as const;
+
+/** Age (hours) after which a ground-station reading is flagged as stale in the UI. */
+export const STALE_READING_HOURS = 2;
+
+/** Maximum age (hours) accepted from OpenAQ before falling back to Open-Meteo. */
+export const MAX_READING_AGE_HOURS = 6;
+
+/** Maximum age in milliseconds for an OpenAQ reading to be accepted (6 hours). */
+export const MAX_READING_AGE_MS = MAX_READING_AGE_HOURS * 60 * 60 * 1000;
+
+/** Milliseconds threshold after which a station reading is labelled stale. */
+export const STALE_READING_AGE_MS = STALE_READING_HOURS * 60 * 60 * 1000;
+
 /**
- * Maximum age in milliseconds for a reading to be considered fresh.
- *
- * Set to 6 hours: CPCB ground stations publish hourly averages and OpenAQ's
- * ingestion pipeline typically adds a 1–4 hour lag, so a 2-hour window would
- * incorrectly discard valid recent readings.
+ * Threshold for detecting OpenAQ's CPCB CO unit-metadata quirk:
+ * OpenAQ tags Indian CPCB CO sensors as "ppb" even though CPCB publishes mg/m³
+ * values (typically 0.2–15). Genuine ambient CO in ppb is > 50 ppb globally.
  */
-export const MAX_READING_AGE_MS = 6 * 60 * 60 * 1000;
+export const CO_PPB_AS_MG_THRESHOLD = 50;
 
 /** Human-readable display labels for each pollutant. */
 export const POLLUTANT_LABELS: Record<Pollutant, string> = {
@@ -148,6 +157,15 @@ export const HOURS_PER_DAY = 24;
 
 /** NAQI threshold above which an outdoor mask is recommended (Moderately Polluted+). */
 export const MASK_REQUIRED_AQI_THRESHOLD = 100;
+
+/** Maximum accepted city name length across UI search and API routes. */
+export const MAX_CITY_NAME_LENGTH = 60;
+
+/** Allowed characters for Indian city search inputs. */
+export const CITY_NAME_PATTERN = /^[a-zA-Z\s.-]+$/;
+
+/** In-memory /api/advice cache TTL (30 minutes, per serverless instance). */
+export const ADVICE_CACHE_TTL_MS = 30 * 60 * 1000;
 
 /**
  * Stable Gemini model ID verified live against

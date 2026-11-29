@@ -14,10 +14,12 @@
 
 import type { DataSource, Pollutant, PollutantReading, RawAQIData } from "../types/aqi";
 import {
+  CO_PPB_AS_MG_THRESHOLD,
   MAX_READING_AGE_MS,
   MIN_POLLUTANTS_REQUIRED,
   OPENAQ_MAX_LOCATION_ATTEMPTS,
   OPENAQ_SEARCH_RADIUS_M,
+  STALE_READING_AGE_MS,
 } from "./constants";
 
 const OPENAQ_BASE_URL = "https://api.openaq.org";
@@ -204,10 +206,23 @@ const UNIT_CONVERSION_FACTORS: Record<string, Record<string, number>> = {
  * @param value     - Raw concentration value from the sensor
  * @param rawUnit   - Unit string from the OpenAQ sensor catalogue
  */
+/**
+ * Converts a raw concentration value to the CPCB unit for the given pollutant.
+ * Handles OpenAQ's CPCB CO metadata quirk where mg/m³ readings (0.2–15) are
+ * tagged as "ppb" on sensor id=102: values < CO_PPB_AS_MG_THRESHOLD are mg/m³.
+ *
+ * @param pollutant - Internal pollutant identifier
+ * @param value     - Raw concentration value from the sensor
+ * @param rawUnit   - Unit string from the OpenAQ sensor catalogue
+ */
 function toCpcbUnit(pollutant: Pollutant, value: number, rawUnit: string): number | undefined {
+  const normUnit = rawUnit.trim().toLowerCase();
+  if (pollutant === "co" && normUnit === "ppb" && value < CO_PPB_AS_MG_THRESHOLD) {
+    return value;
+  }
+
   const factors = UNIT_CONVERSION_FACTORS[pollutant];
   if (!factors) return undefined;
-  const normUnit = rawUnit.trim().toLowerCase();
   const factor = factors[normUnit] ?? factors[rawUnit.trim()];
   if (factor === undefined) return undefined;
   return value * factor;
@@ -310,7 +325,15 @@ function parseLatestReadings(
   const readings: PollutantReading[] = [];
   for (const item of items) {
     const meta = sensorMap.get(item.sensorsId);
-    if (!meta || !isFreshReading(item.datetime.utc) || item.value < 0) continue;
+    if (
+      !meta ||
+      !isFreshReading(item.datetime.utc) ||
+      typeof item.value !== "number" ||
+      !Number.isFinite(item.value) ||
+      item.value < 0
+    ) {
+      continue;
+    }
 
     const concentration = toCpcbUnit(meta.pollutant, item.value, meta.units);
     if (concentration === undefined) continue;
@@ -345,11 +368,15 @@ async function fetchLocationLatest(
   const readings = parseLatestReadings(result.data.results, sensorMap);
   if (!readings.length) return undefined;
 
+  const timestamp = pickLatestTimestamp(result.data.results, sensorMap);
+  const ageMs = Date.now() - new Date(timestamp).getTime();
+
   return {
     readings: deduplicateReadings(readings),
     source: "openaq" as DataSource,
     stationName,
-    timestamp: pickLatestTimestamp(result.data.results, sensorMap),
+    timestamp,
+    isStale: ageMs > STALE_READING_AGE_MS,
   };
 }
 

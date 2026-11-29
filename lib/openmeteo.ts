@@ -116,7 +116,7 @@ function findLatestValue(
 ): { value: number; timestamp: string } | undefined {
   for (let i = times.length - 1; i >= 0; i--) {
     const v = values[i];
-    if (v !== null && v !== undefined && v >= 0) {
+    if (v !== null && typeof v === "number" && Number.isFinite(v) && v >= 0) {
       const utcTimestamp = new Date(`${times[i]}:00${IST_OFFSET}`).toISOString();
       return { value: v, timestamp: utcTimestamp };
     }
