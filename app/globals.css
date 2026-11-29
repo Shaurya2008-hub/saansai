@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-base: #f9fafb;
+  --fg-base: #111827;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--fg-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
