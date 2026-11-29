@@ -1,38 +1,29 @@
 /**
  * GET /api/forecast?city=CITY_NAME
  *
- * Returns the best contiguous 2-hour outdoor activity window computed from
- * the next-24-hour hourly PM2.5 forecast for the given city.
- *
- * Data source: Open-Meteo air quality API (free, no key required).
- * Always returns a valid OutdoorWindow — falls back to DEFAULT_OUTDOOR_WINDOW
- * (06:00–08:00 IST, avgPm25: -1) when forecast data is unavailable.
+ * Returns the best contiguous 2-hour future outdoor activity window computed
+ * from the next-48-hour IST hourly PM2.5 forecast for the given city.
  */
 
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { CITIES } from "../../../lib/constants";
+import { CITIES, CITY_NAME_PATTERN, MAX_CITY_NAME_LENGTH } from "../../../lib/constants";
 import { geocodeCity } from "../../../lib/openmeteo";
 import { fetchHourlyPm25Forecast } from "../../../lib/forecastFetch";
 import { computeBestOutdoorWindow, DEFAULT_OUTDOOR_WINDOW } from "../../../lib/bestOutdoorWindow";
 import type { OutdoorWindow } from "../../../types/advice";
 
-/** Response shape for GET /api/forecast. */
 interface ForecastApiResponse {
   bestOutdoorWindow: OutdoorWindow;
 }
 
-/** Error response shape. */
 interface ForecastApiError {
   error: string;
 }
 
-/**
- * Resolves latitude and longitude for a city name.
- * Checks the preset CITIES map first; falls back to Open-Meteo geocoding.
- *
- * @param cityName - City name from the query parameter
- */
+const HTTP_BAD_REQUEST = 400;
+
+/** Resolves latitude and longitude for a city name. */
 async function resolveCityCoords(
   cityName: string,
 ): Promise<{ lat: number; lon: number } | undefined> {
@@ -41,24 +32,20 @@ async function resolveCityCoords(
   return geocodeCity(cityName);
 }
 
-const HTTP_BAD_REQUEST = 400;
-
 /**
  * GET /api/forecast?city=CITY_NAME
  *
- * Returns the best outdoor activity window for the city.
- * HTTP 400 on missing city param; 200 with DEFAULT_OUTDOOR_WINDOW on lookup failure.
+ * Returns the best future outdoor activity window for the city in Asia/Kolkata.
  *
  * @param request - Incoming Next.js request
  * @returns JSON ForecastApiResponse (200) or ForecastApiError (400)
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const { searchParams } = new URL(request.url);
-  const cityName = searchParams.get("city")?.trim();
+  const cityName = new URL(request.url).searchParams.get("city")?.trim();
 
-  if (!cityName) {
+  if (!cityName || cityName.length > MAX_CITY_NAME_LENGTH || !CITY_NAME_PATTERN.test(cityName)) {
     return NextResponse.json<ForecastApiError>(
-      { error: "Query parameter 'city' is required." },
+      { error: "Valid 'city' query parameter is required." },
       { status: HTTP_BAD_REQUEST },
     );
   }

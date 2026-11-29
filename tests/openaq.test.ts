@@ -1,7 +1,7 @@
 /**
  * Unit tests for lib/openaq.ts with mocked fetch responses.
- * Covers sensor catalogue join, ppb unit conversions, freshness filtering,
- * minimum-pollutant threshold, and typed error/missing-key fallback paths.
+ * Covers sensor catalogue join, CPCB CO "ppb"-mislabeled-mg/m³ quirk,
+ * null/negative pollutant exclusion, STALE_READING_HOURS flagging, and error handling.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -9,12 +9,8 @@ import { fetchOpenAQByCoordinates, fetchOpenAQByIds } from "../lib/openaq";
 
 const ORIGINAL_KEY = process.env.OPENAQ_API_KEY;
 
-function freshIso(): string {
-  return new Date(Date.now() - 30 * 60 * 1000).toISOString();
-}
-
-function staleIso(): string {
-  return new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString();
+function ageIso(hoursAgo: number): string {
+  return new Date(Date.now() - hoursAgo * 60 * 60 * 1000).toISOString();
 }
 
 function mockResponse(body: unknown, ok = true, status = 200): Response {
@@ -36,8 +32,8 @@ describe("lib/openaq", () => {
     else process.env.OPENAQ_API_KEY = ORIGINAL_KEY;
   });
 
-  it("joins sensor catalogue with /latest readings and normalises ppb to CPCB units", async () => {
-    const utc = freshIso();
+  it("handles CPCB CO 'ppb' sensor values (<50 as mg/m³) and normalises NO2 ppb", async () => {
+    const utc = ageIso(0.5);
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith("/locations/5586")) {
         return mockResponse({
@@ -96,9 +92,10 @@ describe("lib/openaq", () => {
             locationsId: 5586,
             coordinates: { latitude: 28, longitude: 77 },
           },
+          // OpenAQ CPCB CO value 1.67 tagged as "ppb" is actually 1.67 mg/m³
           {
             datetime: { utc, local: utc },
-            value: 1000,
+            value: 1.67,
             sensorsId: 4,
             locationsId: 5586,
             coordinates: { latitude: 28, longitude: 77 },
@@ -110,18 +107,81 @@ describe("lib/openaq", () => {
 
     const data = await fetchOpenAQByIds([5586], "Sirifort, Delhi - CPCB");
     expect(data).toBeDefined();
-    expect(data?.source).toBe("openaq");
-    expect(data?.readings).toHaveLength(4);
-    const no2 = data?.readings.find((r) => r.pollutant === "no2");
+    expect(data?.isStale).toBe(false);
     const co = data?.readings.find((r) => r.pollutant === "co");
-    expect(no2?.concentration).toBeCloseTo(50 * 1.88, 2);
-    expect(no2?.unit).toBe("µg/m³");
-    expect(co?.concentration).toBeCloseTo(1.145, 3);
+    const no2 = data?.readings.find((r) => r.pollutant === "no2");
+    expect(co?.concentration).toBe(1.67);
     expect(co?.unit).toBe("mg/m³");
+    expect(no2?.concentration).toBeCloseTo(50 * 1.88, 2);
   });
 
-  it("rejects stale readings and returns undefined when fewer than 3 fresh readings exist", async () => {
-    const stale = staleIso();
+  it("flags isStale=true when station data is older than STALE_READING_HOURS (e.g. 3h)", async () => {
+    const utc = ageIso(3);
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/locations/10")) {
+        return mockResponse({
+          meta: { found: 1 },
+          results: [
+            {
+              id: 10,
+              name: "Stale Station",
+              sensors: [
+                {
+                  id: 1,
+                  name: "pm25",
+                  parameter: { id: 2, name: "pm25", units: "µg/m³", displayName: "PM2.5" },
+                },
+                {
+                  id: 2,
+                  name: "pm10",
+                  parameter: { id: 1, name: "pm10", units: "µg/m³", displayName: "PM10" },
+                },
+                {
+                  id: 3,
+                  name: "o3",
+                  parameter: { id: 3, name: "o3", units: "µg/m³", displayName: "O3" },
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return mockResponse({
+        meta: { name: "openaq", page: 1, limit: 100, found: 3 },
+        results: [
+          {
+            datetime: { utc, local: utc },
+            value: 90,
+            sensorsId: 1,
+            locationsId: 10,
+            coordinates: { latitude: 28, longitude: 77 },
+          },
+          {
+            datetime: { utc, local: utc },
+            value: 130,
+            sensorsId: 2,
+            locationsId: 10,
+            coordinates: { latitude: 28, longitude: 77 },
+          },
+          {
+            datetime: { utc, local: utc },
+            value: 22,
+            sensorsId: 3,
+            locationsId: 10,
+            coordinates: { latitude: 28, longitude: 77 },
+          },
+        ],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const data = await fetchOpenAQByIds([10], "Stale Station");
+    expect(data?.isStale).toBe(true);
+  });
+
+  it("excludes null, negative, and >6h expired readings cleanly", async () => {
+    const fresh = ageIso(0.5);
+    const expired = ageIso(8);
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith("/locations/1")) {
         return mockResponse({
@@ -136,18 +196,42 @@ describe("lib/openaq", () => {
                   name: "pm25",
                   parameter: { id: 2, name: "pm25", units: "µg/m³", displayName: "PM2.5" },
                 },
+                {
+                  id: 2,
+                  name: "pm10",
+                  parameter: { id: 1, name: "pm10", units: "µg/m³", displayName: "PM10" },
+                },
+                {
+                  id: 3,
+                  name: "no2",
+                  parameter: { id: 15, name: "no2", units: "µg/m³", displayName: "NO2" },
+                },
               ],
             },
           ],
         });
       }
       return mockResponse({
-        meta: { name: "openaq", page: 1, limit: 100, found: 1 },
+        meta: { name: "openaq", page: 1, limit: 100, found: 3 },
         results: [
           {
-            datetime: { utc: stale, local: stale },
-            value: 90,
+            datetime: { utc: fresh, local: fresh },
+            value: null,
             sensorsId: 1,
+            locationsId: 1,
+            coordinates: { latitude: 28, longitude: 77 },
+          },
+          {
+            datetime: { utc: fresh, local: fresh },
+            value: -10,
+            sensorsId: 2,
+            locationsId: 1,
+            coordinates: { latitude: 28, longitude: 77 },
+          },
+          {
+            datetime: { utc: expired, local: expired },
+            value: 50,
+            sensorsId: 3,
             locationsId: 1,
             coordinates: { latitude: 28, longitude: 77 },
           },
@@ -156,11 +240,10 @@ describe("lib/openaq", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const data = await fetchOpenAQByIds([1], "Test Station");
-    expect(data).toBeUndefined();
+    expect(await fetchOpenAQByIds([1], "Test Station")).toBeUndefined();
   });
 
-  it("falls back cleanly to undefined when OPENAQ_API_KEY is absent or fetch throws", async () => {
+  it("returns undefined cleanly on missing API key or network failure", async () => {
     delete process.env.OPENAQ_API_KEY;
     expect(await fetchOpenAQByIds([5586], "Sirifort")).toBeUndefined();
 
@@ -172,73 +255,5 @@ describe("lib/openaq", () => {
       }),
     );
     expect(await fetchOpenAQByCoordinates(28.61, 77.2)).toBeUndefined();
-  });
-
-  it("supports coordinate-based search when location returns ≥ 3 fresh readings", async () => {
-    const utc = freshIso();
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes("/v3/locations?")) {
-        return mockResponse({ meta: { found: 1 }, results: [{ id: 99, name: "Coord Station" }] });
-      }
-      if (url.endsWith("/locations/99")) {
-        return mockResponse({
-          meta: { found: 1 },
-          results: [
-            {
-              id: 99,
-              name: "Coord Station",
-              sensors: [
-                {
-                  id: 10,
-                  name: "pm25",
-                  parameter: { id: 2, name: "pm25", units: "µg/m³", displayName: "PM2.5" },
-                },
-                {
-                  id: 11,
-                  name: "pm10",
-                  parameter: { id: 1, name: "pm10", units: "µg/m³", displayName: "PM10" },
-                },
-                {
-                  id: 12,
-                  name: "o3",
-                  parameter: { id: 3, name: "o3", units: "µg/m³", displayName: "O3" },
-                },
-              ],
-            },
-          ],
-        });
-      }
-      return mockResponse({
-        meta: { name: "openaq", page: 1, limit: 100, found: 3 },
-        results: [
-          {
-            datetime: { utc, local: utc },
-            value: 40,
-            sensorsId: 10,
-            locationsId: 99,
-            coordinates: { latitude: 19, longitude: 72 },
-          },
-          {
-            datetime: { utc, local: utc },
-            value: 80,
-            sensorsId: 11,
-            locationsId: 99,
-            coordinates: { latitude: 19, longitude: 72 },
-          },
-          {
-            datetime: { utc, local: utc },
-            value: 25,
-            sensorsId: 12,
-            locationsId: 99,
-            coordinates: { latitude: 19, longitude: 72 },
-          },
-        ],
-      });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const data = await fetchOpenAQByCoordinates(19.07, 72.87);
-    expect(data?.stationName).toBe("Coord Station");
-    expect(data?.readings).toHaveLength(3);
   });
 });

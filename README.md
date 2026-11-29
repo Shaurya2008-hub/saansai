@@ -1,14 +1,14 @@
 # SaansAI — Urban Air Quality Assistant for Indian Cities
 
-**SaansAI** is a Next.js (App Router) + TypeScript + Tailwind application built for PromptWars Challenge 6. It computes India's National Air Quality Index (**NAQI**) strictly from live raw pollutant concentrations using CPCB 2014 breakpoints, pairs those facts with deterministic health/indoor/impact engines, and uses Gemini (`gemini-2.5-flash`) strictly to phrase pre-computed numbers into persona-tailored guidance.
+**SaansAI** is a Next.js (App Router) + TypeScript + Tailwind application built for PromptWars Challenge 6. It computes India's National Air Quality Index (**NAQI**) strictly from live raw pollutant concentrations using CPCB 2014 breakpoints, pairs those facts with deterministic persona/indoor/impact engines, and uses Gemini (`gemini-2.5-flash`) strictly to rephrase pre-computed numbers into persona-tailored guidance.
 
 ---
 
 ## Three Challenge 6 Pillars
 
-1. **Low-Emission Routine**: Computes the lowest-PM2.5 contiguous 2-hour outdoor window deterministically from Open-Meteo's next-24h hourly PM2.5 forecast, paired with mask guidance (`NAQI > 100`).
-2. **Indoor Air Quality**: Rule-based ventilation timing (`lib/indoorAir.ts`) driven by CPCB AQI category and user persona — never delegated to AI guesswork.
-3. **Sustainable Alternatives + Impact**: Transparent CO₂ savings and personal PM2.5 exposure reductions (`lib/impactMath.ts`) computed from fixed `IMPACT_ASSUMPTIONS` constants, plus a **What-If Simulator** (`lib/whatIfMath.ts`) to test smog spikes (`+0` to `+150` AQI) or commute switches (`Metro 3x/week`).
+1. **Low-Emission Routine**: Computes the lowest-PM2.5 contiguous 2-hour **future** outdoor window explicitly in `Asia/Kolkata` (IST). If fewer than 2 future hours remain today, it states so and selects tomorrow's best window labelled `"tomorrow"`.
+2. **Indoor Air Quality**: Rule-based ventilation timing (`lib/indoorAir.ts`) driven by CPCB AQI category and `PERSONA_RULES` — never delegated to AI guesswork.
+3. **Sustainable Alternatives + Impact**: Persona-relevant CO₂ and PM2.5 exposure estimates (`lib/impactMath.ts`, using `IMPACT_ASSUMPTIONS` constants) plus an isolated **What-If Simulator** (`lib/whatIfMath.ts`).
 
 ---
 
@@ -16,41 +16,42 @@
 
 ```mermaid
 flowchart TD
-    UI[Dashboard UI: City + Persona + What-If Simulator] --> AQI_API[GET /api/aqi]
+    UI[Dashboard UI: City + Persona + What-If Simulator] --> AQI_API[GET /api/aqi\nRate-limited]
     UI --> FC_API[GET /api/forecast]
-    UI --> ADV_API[POST /api/advice]
+    UI --> ADV_API[POST /api/advice\nRate-limited]
 
     AQI_API --> OpenAQ[OpenAQ v3 Ground Stations\nX-API-Key Header]
-    OpenAQ -- Fresh >=3 pollutants\nincl. PM2.5/PM10 --> Math[lib/aqiMath.ts\nCPCB 2014 NAQI Engine]
-    OpenAQ -- Missing / Stale --> OpenMeteo[Open-Meteo Fallback\nLabeled: Open-Meteo modeled]
+    OpenAQ -- Fresh <=6h, >=3 pollutants\nincl. PM2.5/PM10 --> Math[lib/aqiMath.ts\nCPCB 2014 NAQI Engine]
+    OpenAQ -- Stale >6h / Missing --> OpenMeteo[Open-Meteo Fallback\nLabeled: Open-Meteo modeled]
     OpenMeteo --> Math
 
-    FC_API --> Forecast[Open-Meteo 24h Hourly PM2.5] --> Window[lib/bestOutdoorWindow.ts]
+    FC_API --> Forecast[Open-Meteo 48h IST Hourly PM2.5] --> Window[lib/bestOutdoorWindow.ts\nFuture-only Asia/Kolkata]
 
-    ADV_API --> Cache[(10-min In-Memory Cache\ncity :: persona :: category)]
-    ADV_API --> Indoor[lib/indoorAir.ts\nDeterministic Rules]
-    ADV_API --> Impact[lib/impactMath.ts\nIMPACT_ASSUMPTIONS]
-    Indoor --> Gemini[lib/gemini.ts\ngemini-2.5-flash]
-    Impact --> Gemini
+    ADV_API --> Cache[(30-min In-Memory Cache\ncity :: category :: persona :: window)]
+    ADV_API --> Rules[lib/personaRules.ts + indoorAir.ts + impactMath.ts]
+    Rules --> Gemini[lib/gemini.ts\n1 JSON Call: gemini-2.5-flash]
     Window --> Gemini
-    Gemini -- Failure / No Key --> Fallback[Rule-Based Fallback\nisAiGenerated: false]
-    Gemini -- Success --> Response[PillarCard:\nComputed Fact + AI Guidance]
+    Gemini -- Validated numbers --> Response[PillarCard:\nComputed Fact + AI Guidance]
+    Gemini -- Error / Timeout / Number Mismatch --> Fallback[Rule-Based Fallback\nisAiGenerated: false + fallbackReason]
     Fallback --> Response
 ```
 
-### Strict Fact vs AI Separation
+### Strict Fact vs AI Separation & Gemini Safeguards
 
-- **Computed Facts** (`aqi`, `category`, `subIndices`, `bestOutdoorWindow`, `indoorAir`, `impactMath`, `What-If` metrics) are computed deterministically in TypeScript.
-- **Gemini (`gemini-2.5-flash`)** receives only pre-computed values and rephrases them into clear guidance; each card visually distinguishes **`📊 Computed Fact`** from **`✨ AI Guidance (Gemini)`** (`isAiGenerated: true`) or **`📋 Rule-based Guidance`** (`isAiGenerated: false`).
-- **What-If Isolation**: Simulated smog spikes run through `computeOverallAQI` and `getAQICategory` in `lib/aqiMath.ts` and never mutate the live reading or its `Source: ... — Updated HH:MM IST` badge.
+- **Single-call structured Gemini output**: `POST /api/advice` makes **one** REST call per cache miss to **`gemini-2.5-flash`** (`responseMimeType: "application/json"`, `temperature: 0.2`, `10 s` timeout).
+- **Post-response numeric grounding**: Every number returned by Gemini is checked against pre-computed numbers (`hasOnlyGroundedNumbers`); mismatches trigger fallback with `fallbackReason: "validation"`.
+- **Transparent fallback & reasons**: On error, `/api/advice` returns deterministic rule-based text (`isAiGenerated: false`) and sets `fallbackReason` to `"quota" | "auth" | "model" | "timeout" | "validation" | "network"`, logged server-side with upstream HTTP status (never API keys).
+- **Caching & rate limits**: `/api/advice` caches AI responses for **30 minutes** keyed by `city + category + persona + window` (note: Vercel serverless in-memory caches and per-IP sliding-window rate limits in `lib/rateLimit.ts` apply per warm server instance).
+- **What-If isolation & threshold**: Simulated smog spikes (`+0` to `+150`) run through `computeOverallAQI` and `getAQICategory` in `lib/aqiMath.ts`, never alter live readings/source badges, and only call `/api/advice` when the simulated AQI crosses into a different CPCB category.
 
 ---
 
-## Data Provenance & CPCB Notes
+## Data Provenance, Timezone & CPCB Notes
 
-- **Primary Source — OpenAQ v3 (Ground Stations)**: Uses `GET /v3/locations/{id}` (sensor metadata) + `GET /v3/locations/{id}/latest` with `X-API-Key`, unit-normalized to CPCB units (`µg/m³`, and `mg/m³` for CO) with a 6-hour freshness window to reflect CPCB hourly averaging + ingestion lag.
-- **Fallback Source — Open-Meteo (Modeled)**: Used only when OpenAQ lacks ≥3 fresh pollutant readings (including PM2.5 or PM10). Always labeled **`Source: Open-Meteo (modeled) — Updated HH:MM IST`** in amber.
-- **CPCB Severe Category Upper-Bound Sentinels**: CPCB's 2014 NAQI notification leaves the **Severe (401–500)** category open-ended with no published upper concentration bound. As documented in `lib/aqiMath.ts`, `CPCB_BREAKPOINTS` defines finite upper sentinel bounds (`380 µg/m³` PM2.5, `510 µg/m³` PM10, `800 µg/m³` NO₂, `1000 µg/m³` O₃, `2100 µg/m³` SO₂, `50 mg/m³` CO, `2400 µg/m³` NH₃) solely so the linear interpolation formula remains bounded; readings above those sentinels saturate to **AQI 500**.
+- **Primary Source — OpenAQ v3 (Ground Stations)**: Uses `GET /v3/locations/{id}` + `GET /v3/locations/{id}/latest` with `X-API-Key`. Handles OpenAQ's CPCB CO sensor metadata quirk (`co ppb` readings `< 50` represent `mg/m³`), excludes `null`/negative readings, flags station data older than `STALE_READING_HOURS` (`2h`) on the badge, and falls back to Open-Meteo past `6h`. Missing pollutants render `"No data"` (excluded from NAQI, never `0`).
+- **Fallback Source — Open-Meteo (Modeled)**: Labeled **`Source: Open-Meteo (modeled) — Updated HH:MM IST`**.
+- **Explicit `Asia/Kolkata` Timezone**: Vercel serverless functions execute in UTC. `lib/bestOutdoorWindow.ts` computes current calendar date and timestamps explicitly in `Asia/Kolkata` (`Intl.DateTimeFormat`) so past windows are never recommended.
+- **CPCB Severe Upper-Bound Sentinels**: CPCB's 2014 notification leaves Severe (`401–500`) open-ended; `CPCB_BREAKPOINTS` in `lib/aqiMath.ts` documents finite upper sentinel bounds so linear interpolation remains bounded (`500` saturation).
 
 ---
 
@@ -63,23 +64,14 @@ OPENAQ_API_KEY=your_openaq_v3_api_key
 GEMINI_API_KEY=your_google_ai_studio_api_key
 ```
 
-> If `GEMINI_API_KEY` is omitted or rate-limited, `/api/advice` automatically falls back to deterministic rule-based text (`isAiGenerated: false`) without crashing.
-
-### 2. Run Locally
+### 2. Local Development & Verification
 
 ```bash
 npm install
-npm run dev
-```
-
-Open `http://localhost:3000`.
-
-### 3. Quality, Type-Check, Tests, and Production Build
-
-```bash
-npm run type-check   # tsc --noEmit
+npm run dev          # http://localhost:3000
+npm run type-check   # npx tsc --noEmit
 npm run lint         # eslint . --max-warnings=0 (includes jsx-a11y/recommended)
-npm test             # vitest run (aqiMath, indoorAir, impactMath, bestOutdoorWindow, whatIfMath)
+npm test             # vitest run
 npm run build        # next build
 ```
 
@@ -87,17 +79,6 @@ npm run build        # next build
 
 ## Evaluator Quick-Test Scenarios
 
-Try these three combinations in the live UI (`http://localhost:3000`) to verify all pillars, personas, and What-If behavior:
-
-1. **Delhi + Working Commuter**
-   - **City:** Click `Delhi` (verifies OpenAQ CPCB station resolution, e.g., _Sirifort, Delhi - CPCB_).
-   - **Persona:** Select `🚌 Working Commuter`.
-   - **What-If Check:** Toggle `What if: Metro 3x/wk` to inspect monthly CO₂ saved and PM2.5 exposure drop; drag the smog spike slider until the simulated category crosses into `Severe` to trigger updated hypothetical `/api/advice` guidance without changing the live gauge.
-2. **Mumbai + Senior Citizen**
-   - **City:** Click `Mumbai`.
-   - **Persona:** Select `🧓 Senior Citizen`.
-   - **Check:** Verify the `Indoor Air Quality` card elevates precautions (`rescue medication` / tighter ventilation rules) and every pollutant card shows both numeric sub-index and CPCB category text.
-3. **Kolkata + Parent with Young Kids**
-   - **City:** Click `Kolkata`.
-   - **Persona:** Select `👨‍👧 Parent with Young Kids`.
-   - **Check:** Verify the best 2-hour outdoor window badge (`🌿 Best outdoor window today`) anchors the routine and indoor guidance, and confirm keyboard-only navigation (`Tab`, `ArrowLeft`/`ArrowRight` on persona radio buttons, `ArrowRight` on the What-If slider).
+1. **Delhi + Working Commuter** — Click `Delhi` + `🚌 Working Commuter`. Confirm future IST window, CO concentration is non-zero when reported by CPCB, commute comparison shows `Car: X kg/wk -> Metro 3x/wk: Y kg/wk`, and What-If slider only re-runs advice upon crossing into `Severe`.
+2. **Mumbai + Senior Citizen vs Asthma / Respiratory** — Switch between `🧓 Senior Citizen` and `🫁 Asthma / Respiratory-Sensitive`. Confirm distinct thresholds, distinct indoor priority notes, and persona-relevant Sustainable Impact cards (no commute-switch lectures for seniors/asthma users).
+3. **Kolkata + Parent with Young Kids** — Click `Kolkata` + `👨‍👧 Parent with Young Kids`. Confirm missing pollutants display `"No data"` (never `0`), accessible keyboard navigation (`Tab`, `ArrowLeft`/`ArrowRight`), and high-contrast gauge/badges.

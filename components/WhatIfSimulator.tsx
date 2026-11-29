@@ -69,9 +69,10 @@ function SmogSliderBox({
         aria-valuemin={MIN_SPIKE_OFFSET}
         aria-valuemax={MAX_SPIKE_OFFSET}
         aria-valuenow={spikeOffset}
-        aria-valuetext={`Plus ${spikeOffset} AQI points, simulated NAQI ${simAqi}, ${simCategory}`}
-        className="w-full accent-indigo-600 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600"
+        aria-valuetext={`+${spikeOffset} AQI, simulated ${simCategory} (${simAqi})`}
+        className="w-full accent-indigo-600 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2"
       />
+      <p className="text-xs text-gray-600">Advice re-runs only when the category changes.</p>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-700 pt-1">
         <span>
           Live NAQI: <strong>{liveAqi}</strong> ({liveCategory})
@@ -89,21 +90,33 @@ function SmogSliderBox({
   );
 }
 
-/** Renders the three computed commute metric summary tiles. */
-function CommuteMetricGrid({ metrics }: { metrics: CommuteComparisonResult }): ReactElement {
+/** Renders the commute comparison metrics clearly showing both Car and Metro values. */
+function CommuteMetricGrid({
+  carMetrics,
+  metroMetrics,
+  activeMetrics,
+}: {
+  carMetrics: CommuteComparisonResult;
+  metroMetrics: CommuteComparisonResult;
+  activeMetrics: CommuteComparisonResult;
+}): ReactElement {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
       <div className="p-2.5 bg-gray-50 rounded-lg border border-gray-200">
-        <span className="text-gray-600 block">Weekly CO₂ footprint</span>
-        <strong className="text-sm text-gray-900">{metrics.weeklyCo2Kg} kg CO₂/wk</strong>
+        <span className="text-gray-600 block">Weekly CO₂ comparison</span>
+        <strong className="text-sm text-gray-900">
+          Car: {carMetrics.weeklyCo2Kg} kg/wk &rarr; Metro 3x/wk: {metroMetrics.weeklyCo2Kg} kg/wk
+        </strong>
       </div>
       <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200">
         <span className="text-emerald-800 block">Monthly CO₂ saved</span>
-        <strong className="text-sm text-emerald-950">{metrics.monthlyCo2SavedKg} kg CO₂/mo</strong>
+        <strong className="text-sm text-emerald-950">
+          {activeMetrics.monthlyCo2SavedKg} kg CO₂/mo
+        </strong>
       </div>
       <div className="p-2.5 bg-blue-50 rounded-lg border border-blue-200">
         <span className="text-blue-800 block">Avg PM2.5 exposure drop</span>
-        <strong className="text-sm text-blue-950">{metrics.pm25ReductionPct}%</strong>
+        <strong className="text-sm text-blue-950">{activeMetrics.pm25ReductionPct}%</strong>
       </div>
     </div>
   );
@@ -117,7 +130,10 @@ function CommuteComparisonBox({
   scenario: CommuteScenario;
   onSelect: (next: CommuteScenario) => void;
 }): ReactElement {
-  const metrics = compareCommuteScenarios(scenario);
+  const carMetrics = compareCommuteScenarios("car_daily");
+  const metroMetrics = compareCommuteScenarios("metro_3x_week");
+  const activeMetrics = scenario === "metro_3x_week" ? metroMetrics : carMetrics;
+
   return (
     <div className="p-4 bg-white rounded-xl border border-indigo-200 flex flex-col gap-3">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -133,7 +149,7 @@ function CommuteComparisonBox({
             role="radio"
             aria-checked={scenario === "car_daily"}
             onClick={() => onSelect("car_daily")}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 ${
+            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-1 ${
               scenario === "car_daily"
                 ? "bg-indigo-600 text-white"
                 : "bg-gray-100 text-gray-800 hover:bg-gray-200"
@@ -146,7 +162,7 @@ function CommuteComparisonBox({
             role="radio"
             aria-checked={scenario === "metro_3x_week"}
             onClick={() => onSelect("metro_3x_week")}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 ${
+            className={`px-3 py-1 rounded-full text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-1 ${
               scenario === "metro_3x_week"
                 ? "bg-indigo-600 text-white"
                 : "bg-gray-100 text-gray-800 hover:bg-gray-200"
@@ -156,7 +172,11 @@ function CommuteComparisonBox({
           </button>
         </div>
       </div>
-      <CommuteMetricGrid metrics={metrics} />
+      <CommuteMetricGrid
+        carMetrics={carMetrics}
+        metroMetrics={metroMetrics}
+        activeMetrics={activeMetrics}
+      />
     </div>
   );
 }

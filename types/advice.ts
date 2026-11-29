@@ -16,6 +16,10 @@ export const PERSONA_LABELS: Record<Persona, string> = {
   respiratory: "Asthma / Respiratory-Sensitive",
 } as const;
 
+/** Structured reason explaining why /api/advice fell back to rule-based guidance. */
+export type AdviceFallbackReason =
+  "quota" | "auth" | "model" | "timeout" | "validation" | "network";
+
 /**
  * Best contiguous outdoor activity window computed from hourly PM2.5 forecast.
  * Hours are in IST (0–23). endHour may exceed 23 for windows crossing midnight.
@@ -28,6 +32,8 @@ export interface OutdoorWindow {
   endHour: number;
   /** Average PM2.5 (µg/m³) over the window. Negative value = forecast unavailable. */
   avgPm25: number;
+  /** Whether the window falls later today or tomorrow in Asia/Kolkata. */
+  dayLabel?: "today" | "tomorrow";
 }
 
 /** Advice pillar identifiers matching the three Challenge 6 pillars. */
@@ -68,6 +74,8 @@ export interface AdviceResponse {
   pillars: [PillarAdvice, PillarAdvice, PillarAdvice];
   /** ISO-8601 UTC timestamp when this response was generated or served from cache. */
   cachedAt: string;
+  /** Present only when Gemini failed/fell back; indicates why rule-based text was used. */
+  fallbackReason?: AdviceFallbackReason;
 }
 
 /** Error response from POST /api/advice. */
